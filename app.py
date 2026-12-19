@@ -140,6 +140,100 @@ def init_db():
             normalized = str(email).strip().lower()
             if normalized and ".example" not in normalized:
                 con.execute("INSERT INTO app_users(email,role,is_active,created_by) VALUES(?, 'Admin', TRUE, 'initial configuration') ON CONFLICT(email) DO NOTHING", (normalized,))
+def show_public_homepage():
+    """Explain the app to visitors before they sign in."""
+    st.markdown('''
+    <div class="public-nav">
+      <a class="public-brand" href="/">
+        <span class="brand-mark">S</span>
+        <span>STUDENT SUPPORT<small>RISK MONITORING & INTERVENTION</small></span>
+      </a>
+      <a class="privacy-link" href="/?page=privacy">Privacy & data</a>
+    </div>
+    <section class="public-hero">
+      <div class="hero-copy">
+        <div class="auth-eyebrow">A CLEARER VIEW OF STUDENT WELLBEING</div>
+        <h1>Make room for the<br><span>right conversation.</span></h1>
+        <p>Bring academic signals and supportive follow-up into one calm workspace, so staff can understand the context and decide what help may be useful.</p>
+        <div class="hero-proof"><span>01&nbsp; Notice patterns</span><span>02&nbsp; Understand context</span><span>03&nbsp; Follow up with care</span></div>
+      </div>
+      <div class="hero-card">
+        <div class="hero-card-kicker">A STAFF WORKSPACE</div>
+        <h2>Support starts with understanding.</h2>
+        <p>Review each student’s profile, academic history, screening indicators, and intervention notes together.</p>
+        <div class="hero-card-rule"></div>
+        <div class="hero-card-note"><span class="status-dot"></span> Risk flags are prompts for staff review, never a diagnosis.</div>
+      </div>
+    </section>
+    <div class="public-section-label">WHAT YOU CAN DO</div>
+    ''', unsafe_allow_html=True)
+    feature_cols = st.columns(3, gap="medium")
+    features = [
+        ("01", "See the whole picture", "Keep each student’s academic trends, current indicators, and support history together."),
+        ("02", "Understand every flag", "Review the measures behind a screening result and use professional judgment in context."),
+        ("03", "Keep support moving", "Plan next steps, assign an owner, and return to follow-up in the same workspace."),
+    ]
+    for col, (number, title, description) in zip(feature_cols, features):
+        with col:
+            st.markdown(f'<article class="feature-card"><span>{number}</span><h3>{title}</h3><p>{description}</p></article>', unsafe_allow_html=True)
+    left, right = st.columns([1.2, 0.8], gap="large")
+    with left:
+        st.markdown('''
+        <section class="public-approach">
+          <div class="public-section-label">A THOUGHTFUL APPROACH</div>
+          <h2>Signals are a place to begin.<br>People make the decisions.</h2>
+          <p>The starter screening rules use attendance, grades, and missing assignments to highlight patterns that may deserve attention. They are not validated educational criteria and do not predict a student’s future. A staff member should review the underlying records and decide what support, if any, is appropriate.</p>
+        </section>
+        ''', unsafe_allow_html=True)
+    with right:
+        with st.container(border=True):
+            st.markdown('<div class="signin-heading">For approved staff</div><div class="signin-copy">Sign in with Google, then continue only if an administrator has approved your account for this workspace.</div>', unsafe_allow_html=True)
+            if auth_setup_complete():
+                if st.button("Continue with school account  →", type="primary", use_container_width=True, key="public-home-sign-in"):
+                    try:
+                        st.login()
+                    except Exception:
+                        st.error("Sign-in is temporarily unavailable. Please try again or contact the administrator.")
+            else:
+                st.info("Staff sign-in is not connected yet.")
+            st.markdown('<div class="signin-footnote">Google sign-in verifies your identity. App access is separately controlled by the administrator.</div>', unsafe_allow_html=True)
+    st.markdown('''
+    <section class="public-data-note">
+      <div><div class="public-section-label">STUDENT INFORMATION</div><h2>Handled with care and clear limits.</h2></div>
+      <p>This assignment prototype is not approved for identifiable student records until the school or district reviews and authorizes the hosting, database, access rules, retention, and security practices. <a href="/?page=privacy">Read the privacy and data notice →</a></p>
+    </section>
+    <footer class="public-footer"><span>STUDENT SUPPORT · RISK MONITORING & INTERVENTION</span><a href="/?page=privacy">Privacy & data</a></footer>
+    ''', unsafe_allow_html=True)
+
+
+def show_privacy_policy():
+    """Public, unauthenticated notice describing current prototype data flows."""
+    st.markdown('''
+    <div class="public-nav">
+      <a class="public-brand" href="/"><span class="brand-mark">S</span><span>STUDENT SUPPORT<small>RISK MONITORING & INTERVENTION</small></span></a>
+      <a class="privacy-link" href="/">← Back to overview</a>
+    </div>
+    <section class="policy-hero"><div class="auth-eyebrow">PRIVACY & DATA</div><h1>Clear information.<br><span>Thoughtful use.</span></h1><p>This notice describes the current Student Support prototype and the data it is designed to handle.</p><div class="policy-status">Assignment prototype · Last updated December 2026</div></section>
+    ''', unsafe_allow_html=True)
+    st.markdown("""
+    <section class="policy-content">
+      <h2>What information the app handles</h2>
+      <p>When an authorized school chooses to use the app, staff may enter student names, student codes, grade levels, contact details, guardian details, academic records such as attendance and grades, missing assignments, staff notes, screening results, and intervention plans or outcomes. Staff account email addresses and roles are also stored to control access.</p>
+      <h2>Why it is used</h2>
+      <p>The app organizes information for authorized staff to review academic patterns and coordinate supportive follow-up. Its rule-based screening result is only a prompt for human review. It is not a diagnosis, a definitive prediction, or an automated decision about a student.</p>
+      <h2>Sign-in and service providers</h2>
+      <p>Google sign-in is used to verify a staff member’s identity and provide the account email used for the app’s approved-user check. Student records are stored in the configured PostgreSQL database (currently Neon) and the app is hosted through Streamlit Community Cloud. These providers may process account, connection, and operational information as part of their services. Student records are not needed by Google to perform the sign-in check.</p>
+      <h2>Who can access the records</h2>
+      <p>Only active staff accounts approved in the app can enter the workspace. In this prototype, authorized staff can see the full student roster; access is not limited student by student. Administrators can add or deactivate staff accounts. Do not use the app for real student records until the responsible school or district has reviewed and approved this access model and all service providers.</p>
+      <h2>Storage, retention, and security</h2>
+      <p>Records remain in the configured database until removed by a database administrator. This prototype does not provide a retention schedule, student-level access restrictions, audit logging, or a complete records-deletion workflow. The school or district must set and approve retention, deletion, backup, recovery, and incident-response practices before any live use.</p>
+      <h2>School review and contact</h2>
+      <p>This is an assignment prototype, not an institutionally reviewed production system. The school or district operating it must approve the purpose, lawful basis, notices, hosting, database, access list, and retention rules. For questions about this prototype or Google sign-in, contact <a href="mailto:farzeenwasif15@gmail.com">farzeenwasif15@gmail.com</a>.</p>
+    </section>
+    <footer class="public-footer"><span>STUDENT SUPPORT · RISK MONITORING & INTERVENTION</span><a href="/">Back to overview</a></footer>
+    """, unsafe_allow_html=True)
+
+
 def require_access():
     """Real-data mode requires an authenticated, explicitly allowlisted user."""
     try:
@@ -147,26 +241,7 @@ def require_access():
     except Exception:
         logged_in = False
     if not logged_in:
-        st.markdown('<div class="auth-brand"><span class="brand-mark">S</span><span>STUDENT RISK MONITORING <small>INTERVENTION & SUPPORT</small></span></div>', unsafe_allow_html=True)
-        intro, signin = st.columns([1.15, 0.85], gap="large", vertical_alignment="center")
-        with intro:
-            st.markdown('<div class="auth-eyebrow">A CLEARER VIEW OF STUDENT WELLBEING</div>', unsafe_allow_html=True)
-            st.markdown('<div class="auth-title">Turn early signals<br>into timely support.</div>', unsafe_allow_html=True)
-            st.markdown('<div class="auth-copy">One calm, organized workspace for student profiles, academic trends, and thoughtful follow-up.</div>', unsafe_allow_html=True)
-            st.markdown('<div class="auth-points"><div><b>01</b><span>Understand the context behind each risk flag</span></div><div><b>02</b><span>Keep progress and support actions together</span></div><div><b>03</b><span>Make informed decisions with staff oversight</span></div></div>', unsafe_allow_html=True)
-        auth_configured = auth_setup_complete()
-        with signin:
-            with st.container(border=True):
-                st.markdown('<div class="signin-heading">Welcome back</div><div class="signin-copy">Sign in with your approved school account to continue.</div>', unsafe_allow_html=True)
-                if auth_configured:
-                    if st.button("Continue with school account  →", type="primary", use_container_width=True):
-                        try:
-                            st.login()
-                        except Exception:
-                            st.error("Sign-in support is missing from this environment. Close the app, install the project requirements, then restart it.")
-                    st.markdown('<div class="signin-footnote">Access is limited to staff accounts approved by your administrator.</div>', unsafe_allow_html=True)
-                else:
-                    st.warning("Google sign-in is not connected yet. Add the real OAuth client ID, OAuth client secret, and a strong cookie secret to `.streamlit/secrets.toml`. Your authorized admin email is already configured.")
+        show_public_homepage()
         return False
     email = str(getattr(st.user, "email", "")).lower()
     user = read_df("SELECT role, is_active FROM app_users WHERE email=?", (email,))
@@ -597,8 +672,58 @@ def main():
     .signin-heading {font-family:'Manrope',sans-serif;color:#203a30;font-size:1.55rem;font-weight:800;letter-spacing:-.04em;margin:0 0 .4rem}
     .signin-copy {color:#78847d;font-size:.92rem;margin-bottom:1.6rem}
     .signin-footnote {color:#8a958e;font-size:.76rem;line-height:1.5;margin-top:1rem}
-    @media (max-width: 760px) {.auth-brand{margin-bottom:2rem}.auth-title{font-size:2.45rem}[data-testid="stMainBlockContainer"]{padding-top:1.5rem}}
+    .public-nav {display:flex;justify-content:space-between;align-items:center;margin:0 auto 5rem;max-width:1320px}
+    .public-brand {display:flex;align-items:center;gap:12px;color:#244338;text-decoration:none;font-size:.78rem;font-weight:800;letter-spacing:.13em}
+    .public-brand small {display:block;color:#8b9790;font-size:.57rem;letter-spacing:.16em;margin-top:4px}
+    .privacy-link {color:#53675d;text-decoration:none;font-size:.84rem;font-weight:600;padding:9px 13px;border-radius:9px}
+    .privacy-link:hover {background:#eaf0eb;color:#1d5542}
+    .public-hero {display:grid;grid-template-columns:1.2fr .8fr;gap:clamp(2rem,7vw,7rem);align-items:center;margin:0 auto 5.2rem;max-width:1320px}
+    .hero-copy h1,.policy-hero h1 {font-family:'Manrope',sans-serif;color:#203a30;font-size:clamp(3rem,5.7vw,5.4rem);font-weight:800;line-height:1.02;letter-spacing:-.065em;margin:0}
+    .hero-copy h1 span,.policy-hero h1 span {color:#45816a}
+    .hero-copy>p {max-width:620px;color:#6e7e75;font-size:1.08rem;line-height:1.8;margin:1.5rem 0 2rem}
+    .hero-proof {display:flex;flex-wrap:wrap;gap:10px 22px;color:#66786e;font-size:.79rem;font-weight:600}
+    .hero-card {position:relative;overflow:hidden;background:linear-gradient(145deg,#1e5544,#14372f);color:#f5f8f5;border-radius:25px;padding:2.3rem;box-shadow:0 26px 70px #153c3026;min-height:280px;display:flex;flex-direction:column;justify-content:center}
+    .hero-card:after {content:"";position:absolute;width:220px;height:220px;border:1px solid #ffffff18;border-radius:50%;right:-95px;top:-105px;box-shadow:0 0 0 24px #ffffff08,0 0 0 48px #ffffff05}
+    .hero-card-kicker {color:#b4d4c1;font-size:.65rem;font-weight:800;letter-spacing:.17em}
+    .hero-card h2 {position:relative;color:white;font-family:'Manrope',sans-serif;font-size:1.75rem;line-height:1.2;letter-spacing:-.04em;margin:1.05rem 0 .65rem;z-index:1}
+    .hero-card>p {position:relative;color:#d0e0d7;font-size:.91rem;line-height:1.7;margin:0;z-index:1}
+    .hero-card-rule {width:100%;height:1px;background:#ffffff2b;margin:1.4rem 0 1rem}
+    .hero-card-note {color:#e0ece5;font-size:.79rem;line-height:1.5;display:flex;gap:9px;align-items:flex-start}
+    .status-dot {width:8px;height:8px;flex:0 0 8px;background:#b9d87c;border-radius:50%;margin-top:5px}
+    .public-section-label {color:#52866f;font-size:.66rem;letter-spacing:.16em;font-weight:800;margin:0 0 1rem}
+    .feature-card {height:100%;min-height:170px;background:#fff;border:1px solid #e6ebe6;border-radius:17px;padding:1.3rem 1.4rem;box-shadow:0 8px 24px #193b2d07}
+    .feature-card>span {color:#4b8069;font-size:.7rem;font-weight:800;letter-spacing:.1em}
+    .feature-card h3 {font-family:'Manrope',sans-serif;font-size:1.08rem;color:#263d33;letter-spacing:-.03em;margin:.65rem 0 .45rem}
+    .feature-card p {color:#738078;font-size:.84rem;line-height:1.6;margin:0}
+    .public-approach {padding:2rem 0 1.2rem}
+    .public-approach h2,.public-data-note h2 {font-family:'Manrope',sans-serif;color:#203a30;font-size:clamp(1.6rem,2.6vw,2.35rem);line-height:1.18;letter-spacing:-.05em;margin:0 0 .9rem}
+    .public-approach p {max-width:700px;color:#738078;font-size:.9rem;line-height:1.75;margin:0}
+    .public-data-note {display:grid;grid-template-columns:.8fr 1.2fr;gap:2rem;align-items:center;background:#edf2ed;border:1px solid #e3eae3;border-radius:18px;padding:1.5rem 1.7rem;margin:3rem 0 2rem}
+    .public-data-note h2 {font-size:1.35rem;margin:0}
+    .public-data-note p {color:#69796f;font-size:.83rem;line-height:1.7;margin:0}
+    .public-data-note a,.policy-content a {color:#24624d;font-weight:700}
+    .public-footer {display:flex;justify-content:space-between;gap:1rem;padding:1rem 0 0;color:#8a958e;font-size:.67rem;letter-spacing:.09em}
+    .public-footer a {color:#60756a;text-decoration:none;letter-spacing:0;font-size:.78rem;font-weight:600}
+    .policy-hero {max-width:880px;margin:0 auto 3.2rem}
+    .policy-hero h1 {font-size:clamp(2.8rem,5vw,4.4rem)}
+    .policy-hero>p {color:#738078;font-size:1rem;line-height:1.7;margin:1.1rem 0 .6rem}
+    .policy-status {color:#86928a;font-size:.76rem}
+    .policy-content {max-width:880px;margin:0 auto;background:#fff;border:1px solid #e5ebe5;border-radius:18px;padding:clamp(1.4rem,4vw,2.6rem);box-shadow:0 10px 32px #193b2d08}
+    .policy-content h2 {font-family:'Manrope',sans-serif;color:#294237;font-size:1.05rem;letter-spacing:-.02em;margin:1.6rem 0 .5rem}
+    .policy-content h2:first-child {margin-top:0}
+    .policy-content p {color:#6e7c74;font-size:.88rem;line-height:1.8;margin:0}
+    @media (max-width: 760px) {.auth-brand{margin-bottom:2rem}.auth-title{font-size:2.45rem}[data-testid="stMainBlockContainer"]{padding-top:1.5rem}.public-nav{margin-bottom:3rem}.public-hero{grid-template-columns:1fr;gap:1.5rem;margin-bottom:3.5rem}.hero-copy h1{font-size:clamp(2.8rem,12vw,4rem)}.hero-card{padding:1.6rem;min-height:0}.public-data-note{grid-template-columns:1fr;gap:.8rem}.public-footer{flex-direction:column}.feature-card{min-height:0}}
     </style>""", unsafe_allow_html=True)
+    if st.query_params.get("page") == "privacy":
+        show_privacy_policy()
+        st.stop()
+    try:
+        logged_in = bool(st.user.is_logged_in)
+    except Exception:
+        logged_in = False
+    if not logged_in:
+        show_public_homepage()
+        st.stop()
     if not DATABASE_URL:
         st.error("A PostgreSQL database connection is required. Add DATABASE_URL at the top level of .streamlit/secrets.toml, in your local .env file, or in your host's private environment settings, then restart the app.")
         st.stop()
