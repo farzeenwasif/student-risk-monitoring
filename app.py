@@ -1,5 +1,9 @@
 import os
 import re
+import base64
+import hashlib
+import hmac
+import time
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -63,17 +67,24 @@ def read_df(sql, params=()):
         return pd.DataFrame([dict(row) for row in rows], columns=columns)
 
 
-def auth_setup_complete():
-    """Treat untouched template values as incomplete, without displaying secrets."""
+PASSWORD_ROUNDS = 600_000
+
+
+def hash_password(password):
+    salt = os.urandom(16)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, PASSWORD_ROUNDS)
+    return f"pbkdf2_sha256${PASSWORD_ROUNDS}${base64.b64encode(salt).decode()}${base64.b64encode(digest).decode()}"
+
+
+def verify_password(password, encoded):
     try:
-        auth = st.secrets.get("auth", {})
-    except Exception:
+        algorithm, rounds, salt, expected = encoded.split("$", 3)
+        if algorithm != "pbkdf2_sha256":
+            return False
+        actual = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), base64.b64decode(salt), int(rounds))
+        return hmac.compare_digest(actual, base64.b64decode(expected))
+    except (ValueError, TypeError):
         return False
-    required = [auth.get(key, "") for key in ("client_id", "client_secret", "cookie_secret", "redirect_uri", "server_metadata_url")]
-    placeholders = ("example", "replace-with", "from-school", "your-", "xxx")
-    if any(not str(value).strip() or any(token in str(value).lower() for token in placeholders) for value in required):
-        return False
-    return True
 
 
 def init_db():
@@ -123,84 +134,113 @@ def init_db():
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             email TEXT NOT NULL UNIQUE,
             role TEXT NOT NULL CHECK(role IN ('Admin','Staff')),
+            password_hash TEXT NOT NULL DEFAULT '',
             is_active BOOLEAN NOT NULL DEFAULT TRUE,
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             created_by TEXT DEFAULT ''
+        );
+        CREATE TABLE IF NOT EXISTS login_attempts (
+            email TEXT PRIMARY KEY,
+            failed_count INTEGER NOT NULL DEFAULT 0,
+            locked_until TIMESTAMPTZ
         );
         CREATE INDEX IF NOT EXISTS idx_records_student ON academic_records(student_id, record_date);
         CREATE INDEX IF NOT EXISTS idx_risks_student ON risk_assessments(student_id, assessed_on);
         CREATE INDEX IF NOT EXISTS idx_interventions_student ON interventions(student_id, created_on);
         CREATE INDEX IF NOT EXISTS idx_app_users_email ON app_users(email);
         """)
+        con.execute("ALTER TABLE app_users ADD COLUMN IF NOT EXISTS password_hash TEXT NOT NULL DEFAULT ''")
         try:
             bootstrap_admins = st.secrets.get("admin_emails", [])
+            bootstrap_password = str(st.secrets.get("bootstrap_admin_password", ""))
         except Exception:
             bootstrap_admins = []
+            bootstrap_password = ""
         for email in bootstrap_admins:
             normalized = str(email).strip().lower()
             if normalized and ".example" not in normalized:
                 con.execute("INSERT INTO app_users(email,role,is_active,created_by) VALUES(?, 'Admin', TRUE, 'initial configuration') ON CONFLICT(email) DO NOTHING", (normalized,))
+                existing = con.execute("SELECT password_hash FROM app_users WHERE email=?", (normalized,)).fetchone()
+                if bootstrap_password and existing and not existing["password_hash"]:
+                    con.execute("UPDATE app_users SET password_hash=? WHERE email=?", (hash_password(bootstrap_password), normalized))
+
+
+def authenticate_user(email, password):
+    email = email.strip().lower()
+    with connect() as con:
+        attempt = con.execute("SELECT failed_count, locked_until FROM login_attempts WHERE email=?", (email,)).fetchone()
+        if attempt and attempt["locked_until"]:
+            locked = con.execute("SELECT CURRENT_TIMESTAMP < ? AS locked", (attempt["locked_until"],)).fetchone()["locked"]
+            if locked:
+                return None, "Too many attempts. Please wait 15 minutes before trying again."
+        account = con.execute("SELECT email, role, is_active, password_hash FROM app_users WHERE email=?", (email,)).fetchone()
+        if account and account["is_active"] and account["password_hash"] and verify_password(password, account["password_hash"]):
+            con.execute("DELETE FROM login_attempts WHERE email=?", (email,))
+            return account, ""
+        con.execute("""
+            INSERT INTO login_attempts(email, failed_count, locked_until)
+            VALUES(?, 1, NULL)
+            ON CONFLICT(email) DO UPDATE SET
+                failed_count=CASE WHEN login_attempts.locked_until IS NOT NULL AND login_attempts.locked_until <= CURRENT_TIMESTAMP THEN 1 ELSE login_attempts.failed_count + 1 END,
+                locked_until=CASE WHEN (CASE WHEN login_attempts.locked_until IS NOT NULL AND login_attempts.locked_until <= CURRENT_TIMESTAMP THEN 1 ELSE login_attempts.failed_count + 1 END) >= 5 THEN CURRENT_TIMESTAMP + INTERVAL '15 minutes' ELSE NULL END
+        """, (email,))
+    return None, "Email or password is incorrect, or the account is inactive."
 def show_public_homepage():
-    """Explain the app to visitors before they sign in."""
+    """Explain the app and provide a direct custom email/password sign-in."""
     st.markdown('''
     <div class="public-nav">
-      <a class="public-brand" href="/">
-        <span class="brand-mark">S</span>
-        <span>STUDENT SUPPORT<small>RISK MONITORING & INTERVENTION</small></span>
-      </a>
+      <a class="public-brand" href="/"><span class="brand-mark">S</span><span>STUDENT SUPPORT<small>RISK MONITORING & INTERVENTION</small></span></a>
       <a class="privacy-link" href="/?page=privacy">Privacy & data</a>
     </div>
-    <section class="public-hero">
-      <div class="hero-copy">
-        <div class="auth-eyebrow">A CLEARER VIEW OF STUDENT WELLBEING</div>
-        <h1>Make room for the<br><span>right conversation.</span></h1>
-        <p>Bring academic signals and supportive follow-up into one calm workspace, so staff can understand the context and decide what help may be useful.</p>
-        <div class="hero-proof"><span>01&nbsp; Notice patterns</span><span>02&nbsp; Understand context</span><span>03&nbsp; Follow up with care</span></div>
-      </div>
-      <div class="hero-card">
-        <div class="hero-card-kicker">A STAFF WORKSPACE</div>
-        <h2>Support starts with understanding.</h2>
-        <p>Review each student’s profile, academic history, screening indicators, and intervention notes together.</p>
-        <div class="hero-card-rule"></div>
-        <div class="hero-card-note"><span class="status-dot"></span> Risk flags are prompts for staff review, never a diagnosis.</div>
-      </div>
-    </section>
-    <div class="public-section-label">WHAT YOU CAN DO</div>
     ''', unsafe_allow_html=True)
+    intro, signin = st.columns([1.1, 0.9], gap="large", vertical_alignment="center")
+    with intro:
+        st.markdown('''
+        <section class="hero-copy">
+          <div class="auth-eyebrow">A CLEARER VIEW OF STUDENT WELLBEING</div>
+          <h1>Make room for the<br><span>right conversation.</span></h1>
+          <p>A calm workspace for student profiles, academic patterns, and thoughtful follow-up. Give staff the context to decide what support may help.</p>
+          <div class="hero-proof"><span>01&nbsp; Notice patterns</span><span>02&nbsp; Understand context</span><span>03&nbsp; Follow up with care</span></div>
+        </section>
+        ''', unsafe_allow_html=True)
+    with signin:
+        with st.container(border=True):
+            st.markdown('<div class="signin-kicker">STAFF ACCESS</div><div class="signin-heading">Welcome back</div><div class="signin-copy">Use the email and password provided by your administrator.</div>', unsafe_allow_html=True)
+            with st.form("staff_sign_in", clear_on_submit=False):
+                email = st.text_input("Work email", placeholder="you@school.edu", autocomplete="username").strip().lower()
+                password = st.text_input("Password", type="password", placeholder="Enter your password", autocomplete="current-password")
+                submitted = st.form_submit_button("Sign in", type="primary", use_container_width=True)
+            if submitted:
+                if not DATABASE_URL:
+                    st.error("Sign-in is unavailable because the app database is not configured.")
+                else:
+                    try:
+                        account, error = authenticate_user(email, password)
+                        if account:
+                            st.session_state.authenticated = True
+                            st.session_state.user_email = email
+                            st.session_state.user_role = str(account["role"])
+                            st.session_state.last_activity = time.time()
+                            st.rerun()
+                        st.error(error)
+                    except Exception:
+                        st.error("We couldn’t sign you in right now. Please try again later.")
+            st.markdown('<div class="signin-footnote">Need an account or password reset? Contact your administrator.</div>', unsafe_allow_html=True)
+            st.markdown('<div class="signin-divider"></div><div class="signin-footnote">Your access is limited to approved staff accounts.</div>', unsafe_allow_html=True)
+    st.markdown('<div class="public-section-label">ONE WORKSPACE. MORE CONTEXT FOR EVERY FOLLOW-UP.</div>', unsafe_allow_html=True)
     feature_cols = st.columns(3, gap="medium")
     features = [
-        ("01", "See the whole picture", "Keep each student’s academic trends, current indicators, and support history together."),
-        ("02", "Understand every flag", "Review the measures behind a screening result and use professional judgment in context."),
-        ("03", "Keep support moving", "Plan next steps, assign an owner, and return to follow-up in the same workspace."),
+        ("01", "Student profiles", "Keep academic trends and support history together."),
+        ("02", "Clear indicators", "See which measures contributed to each screening flag."),
+        ("03", "Planned follow-up", "Record next steps, owners, and outcomes in one place."),
     ]
     for col, (number, title, description) in zip(feature_cols, features):
         with col:
             st.markdown(f'<article class="feature-card"><span>{number}</span><h3>{title}</h3><p>{description}</p></article>', unsafe_allow_html=True)
-    left, right = st.columns([1.2, 0.8], gap="large")
-    with left:
-        st.markdown('''
-        <section class="public-approach">
-          <div class="public-section-label">A THOUGHTFUL APPROACH</div>
-          <h2>Signals are a place to begin.<br>People make the decisions.</h2>
-          <p>The starter screening rules use attendance, grades, and missing assignments to highlight patterns that may deserve attention. They are not validated educational criteria and do not predict a student’s future. A staff member should review the underlying records and decide what support, if any, is appropriate.</p>
-        </section>
-        ''', unsafe_allow_html=True)
-    with right:
-        with st.container(border=True):
-            st.markdown('<div class="signin-heading">For approved staff</div><div class="signin-copy">Sign in with Google, then continue only if an administrator has approved your account for this workspace.</div>', unsafe_allow_html=True)
-            if auth_setup_complete():
-                if st.button("Continue with school account  →", type="primary", use_container_width=True, key="public-home-sign-in"):
-                    try:
-                        st.login()
-                    except Exception:
-                        st.error("Sign-in is temporarily unavailable. Please try again or contact the administrator.")
-            else:
-                st.info("Staff sign-in is not connected yet.")
-            st.markdown('<div class="signin-footnote">Google sign-in verifies your identity. App access is separately controlled by the administrator.</div>', unsafe_allow_html=True)
     st.markdown('''
     <section class="public-data-note">
-      <div><div class="public-section-label">STUDENT INFORMATION</div><h2>Handled with care and clear limits.</h2></div>
-      <p>This assignment prototype is not approved for identifiable student records until the school or district reviews and authorizes the hosting, database, access rules, retention, and security practices. <a href="/?page=privacy">Read the privacy and data notice →</a></p>
+      <div><div class="public-section-label">A HUMAN-CENTERED TOOL</div><h2>Signals start a conversation. People make the decisions.</h2></div>
+      <p>Starter screening rules are not validated educational criteria or a diagnosis. This assignment prototype is not approved for identifiable student records until the school or district reviews the hosting, database, access rules, retention, and security. <a href="/?page=privacy">Read the privacy and data notice →</a></p>
     </section>
     <footer class="public-footer"><span>STUDENT SUPPORT · RISK MONITORING & INTERVENTION</span><a href="/?page=privacy">Privacy & data</a></footer>
     ''', unsafe_allow_html=True)
@@ -222,32 +262,28 @@ def show_privacy_policy():
       <h2>Why it is used</h2>
       <p>The app organizes information for authorized staff to review academic patterns and coordinate supportive follow-up. Its rule-based screening result is only a prompt for human review. It is not a diagnosis, a definitive prediction, or an automated decision about a student.</p>
       <h2>Sign-in and service providers</h2>
-      <p>Google sign-in is used to verify a staff member’s identity and provide the account email used for the app’s approved-user check. Student records are stored in the configured PostgreSQL database (currently Neon) and the app is hosted through Streamlit Community Cloud. These providers may process account, connection, and operational information as part of their services. Student records are not needed by Google to perform the sign-in check.</p>
+      <p>Staff use an email address and password created by an app administrator. Passwords are stored in the app database as salted PBKDF2 hashes, not as readable text; repeated failed sign-in attempts temporarily lock an email. Student records and account details are stored in the configured PostgreSQL database (currently Neon), and the app is hosted through Streamlit Community Cloud. These providers may process connection and operational information as part of their services.</p>
       <h2>Who can access the records</h2>
       <p>Only active staff accounts approved in the app can enter the workspace. In this prototype, authorized staff can see the full student roster; access is not limited student by student. Administrators can add or deactivate staff accounts. Do not use the app for real student records until the responsible school or district has reviewed and approved this access model and all service providers.</p>
       <h2>Storage, retention, and security</h2>
       <p>Records remain in the configured database until removed by a database administrator. This prototype does not provide a retention schedule, student-level access restrictions, audit logging, or a complete records-deletion workflow. The school or district must set and approve retention, deletion, backup, recovery, and incident-response practices before any live use.</p>
       <h2>School review and contact</h2>
-      <p>This is an assignment prototype, not an institutionally reviewed production system. The school or district operating it must approve the purpose, lawful basis, notices, hosting, database, access list, and retention rules. For questions about this prototype or Google sign-in, contact <a href="mailto:farzeenwasif15@gmail.com">farzeenwasif15@gmail.com</a>.</p>
+      <p>This is an assignment prototype, not an institutionally reviewed production system. The school or district operating it must approve the purpose, lawful basis, notices, hosting, database, access list, and retention rules. For questions about this prototype or account access, contact <a href="mailto:farzeenwasif15@gmail.com">farzeenwasif15@gmail.com</a>.</p>
     </section>
     <footer class="public-footer"><span>STUDENT SUPPORT · RISK MONITORING & INTERVENTION</span><a href="/">Back to overview</a></footer>
     """, unsafe_allow_html=True)
 
 
 def require_access():
-    """Real-data mode requires an authenticated, explicitly allowlisted user."""
-    try:
-        logged_in = bool(st.user.is_logged_in)
-    except Exception:
-        logged_in = False
-    if not logged_in:
+    """Require a database account authenticated for this Streamlit session."""
+    if not st.session_state.get("authenticated"):
         show_public_homepage()
         return False
-    email = str(getattr(st.user, "email", "")).lower()
+    email = str(st.session_state.get("user_email", "")).strip().lower()
     user = read_df("SELECT role, is_active FROM app_users WHERE email=?", (email,))
     if user.empty or not bool(user.iloc[0].is_active):
-        st.error("This Google account has not been approved in the app yet. Ask an administrator to add it on the User management page.")
-        st.logout()
+        st.session_state.authenticated = False
+        st.error("This account is inactive. Contact an app administrator.")
         return False
     st.session_state.user_email = email
     st.session_state.user_role = str(user.iloc[0].role)
@@ -524,15 +560,18 @@ def show_interventions(df):
 
 
 def show_user_management():
-    page_title("ADMIN", "User management", "Approve staff accounts and manage their access to this app.")
-    st.info("Users sign in with Google. Adding an email here grants app access; it does not create a Google account or password.")
-    with st.expander("＋ Add or update a user", expanded=True):
+    page_title("ADMIN", "User management", "Create staff accounts, set passwords, and manage access.")
+    st.info("Share each new password with its user through a private channel. Staff can ask an administrator to reset it.")
+    with st.expander("＋ Add account or reset password", expanded=True):
         with st.form("user_access_form", clear_on_submit=True):
-            email = st.text_input("Google account email", placeholder="name@school.edu").strip().lower()
+            email = st.text_input("Work email", placeholder="name@school.edu").strip().lower()
             role = st.selectbox("App role", ["Staff", "Admin"])
-            if st.form_submit_button("Save access", type="primary"):
+            password = st.text_input("Temporary password", type="password", help="Use at least 12 characters. The app stores a salted hash, never the password itself.")
+            if st.form_submit_button("Save account", type="primary"):
                 if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email):
                     st.error("Enter a valid email address.")
+                elif len(password) < 12:
+                    st.error("Use a temporary password with at least 12 characters.")
                 else:
                     existing = read_df("SELECT role,is_active FROM app_users WHERE email=?", (email,))
                     active_admins = int(read_df("SELECT COUNT(*) AS count FROM app_users WHERE role='Admin' AND is_active=TRUE").iloc[0]["count"])
@@ -542,11 +581,12 @@ def show_user_management():
                     else:
                         with connect() as con:
                             con.execute("""
-                                INSERT INTO app_users(email,role,is_active,created_by)
-                                VALUES(?,?,TRUE,?)
-                                ON CONFLICT(email) DO UPDATE SET role=EXCLUDED.role,is_active=TRUE
-                            """, (email, role, st.session_state.user_email))
-                        st.success(f"Access saved for {email} as {role}.")
+                                INSERT INTO app_users(email,role,password_hash,is_active,created_by)
+                                VALUES(?,?,?,TRUE,?)
+                                ON CONFLICT(email) DO UPDATE SET role=EXCLUDED.role,password_hash=EXCLUDED.password_hash,is_active=TRUE
+                            """, (email, role, hash_password(password), st.session_state.user_email))
+                            con.execute("DELETE FROM login_attempts WHERE email=?", (email,))
+                        st.success(f"Account saved for {email} as {role}.")
                         st.rerun()
     users = read_df("SELECT id,email,role,is_active,created_at,created_by FROM app_users ORDER BY role,email")
     st.markdown('<div class="section-heading">Approved accounts <span>Changes are saved in the database</span></div>', unsafe_allow_html=True)
@@ -573,7 +613,7 @@ def show_user_management():
                         con.execute("UPDATE app_users SET is_active=TRUE WHERE id=?", (int(user.id),))
                     st.success("Account reactivated.")
                     st.rerun()
-    st.caption("For a restricted or test-only Google OAuth app, the user may also need to be added to Google Auth Platform's test-user list. If the Streamlit app is private, grant the person access in Streamlit sharing settings too.")
+    st.caption("Passwords are stored as salted PBKDF2 hashes. Administrators can reset a user's password by saving the account again.")
 
 
 def show_data(df):
@@ -657,7 +697,7 @@ def main():
     .stButton>button[kind="primary"],.stFormSubmitButton>button[kind="primary"] {background:#24624d;border-color:#24624d;box-shadow:0 5px 14px #24624d22}
     .stButton>button[kind="primary"]:hover,.stFormSubmitButton>button[kind="primary"]:hover {background:#174b39;border-color:#174b39;transform:translateY(-1px)}
     div[data-testid="stVerticalBlockBorderWrapper"] {border-color:#e6ebe6!important;border-radius:15px!important;box-shadow:0 5px 16px #193b2d05}
-    div[data-testid="stVerticalBlockBorderWrapper"]:has(.signin-heading) {background:#fff;border-radius:22px!important;padding:1.15rem;box-shadow:0 24px 70px #183c3012;border:1px solid #e5ebe5!important}
+    div[data-testid="stVerticalBlockBorderWrapper"]:has(.signin-heading) {background:linear-gradient(155deg,#fff 0%,#fbfcfa 100%);border-radius:22px!important;padding:1.25rem;box-shadow:0 24px 70px #183c3012;border:1px solid #e5ebe5!important}
     div[data-testid="stTabs"] button {font-weight:600}
     [data-testid="stDataFrame"] {border:1px solid #e6ebe6;border-radius:12px;overflow:hidden}
     .auth-brand {display:flex;align-items:center;gap:12px;color:#244338;font-size:.83rem;font-weight:800;letter-spacing:.13em;margin:0 0 5rem}
@@ -672,7 +712,9 @@ def main():
     .signin-heading {font-family:'Manrope',sans-serif;color:#203a30;font-size:1.55rem;font-weight:800;letter-spacing:-.04em;margin:0 0 .4rem}
     .signin-copy {color:#78847d;font-size:.92rem;margin-bottom:1.6rem}
     .signin-footnote {color:#8a958e;font-size:.76rem;line-height:1.5;margin-top:1rem}
-    .public-nav {display:flex;justify-content:space-between;align-items:center;margin:0 auto 5rem;max-width:1320px}
+    .signin-kicker {color:#52866f;font-size:.65rem;letter-spacing:.17em;font-weight:800;margin-bottom:.7rem}
+    .signin-divider {height:1px;background:#e9ede9;margin:1.2rem 0 .2rem}
+    .public-nav {display:flex;justify-content:space-between;align-items:center;margin:0 auto 2.6rem;max-width:1320px}
     .public-brand {display:flex;align-items:center;gap:12px;color:#244338;text-decoration:none;font-size:.78rem;font-weight:800;letter-spacing:.13em}
     .public-brand small {display:block;color:#8b9790;font-size:.57rem;letter-spacing:.16em;margin-top:4px}
     .privacy-link {color:#53675d;text-decoration:none;font-size:.84rem;font-weight:600;padding:9px 13px;border-radius:9px}
@@ -714,20 +756,34 @@ def main():
     .policy-content p {color:#6e7c74;font-size:.88rem;line-height:1.8;margin:0}
     @media (max-width: 760px) {.auth-brand{margin-bottom:2rem}.auth-title{font-size:2.45rem}[data-testid="stMainBlockContainer"]{padding-top:1.5rem}.public-nav{margin-bottom:3rem}.public-hero{grid-template-columns:1fr;gap:1.5rem;margin-bottom:3.5rem}.hero-copy h1{font-size:clamp(2.8rem,12vw,4rem)}.hero-card{padding:1.6rem;min-height:0}.public-data-note{grid-template-columns:1fr;gap:.8rem}.public-footer{flex-direction:column}.feature-card{min-height:0}}
     </style>""", unsafe_allow_html=True)
+    if st.session_state.get("authenticated"):
+        last_activity = float(st.session_state.get("last_activity", 0))
+        if time.time() - last_activity > 30 * 60:
+            st.session_state.authenticated = False
+            st.session_state.pop("user_email", None)
+            st.session_state.pop("user_role", None)
+            st.session_state.pop("last_activity", None)
+        else:
+            st.session_state.last_activity = time.time()
     if st.query_params.get("page") == "privacy":
         show_privacy_policy()
         st.stop()
+    if not DATABASE_URL:
+        if not st.session_state.get("authenticated"):
+            show_public_homepage()
+            st.stop()
+        st.error("A PostgreSQL database connection is required. Add DATABASE_URL in the host's private settings, then restart the app.")
+        st.stop()
     try:
-        logged_in = bool(st.user.is_logged_in)
+        init_db()
     except Exception:
-        logged_in = False
-    if not logged_in:
+        if not st.session_state.get("authenticated"):
+            show_public_homepage()
+        st.error("The student database is temporarily unavailable. Please try again later or contact the administrator.")
+        st.stop()
+    if not st.session_state.get("authenticated"):
         show_public_homepage()
         st.stop()
-    if not DATABASE_URL:
-        st.error("A PostgreSQL database connection is required. Add DATABASE_URL at the top level of .streamlit/secrets.toml, in your local .env file, or in your host's private environment settings, then restart the app.")
-        st.stop()
-    init_db()
     if not require_access():
         st.stop()
     with st.sidebar:
@@ -745,6 +801,12 @@ def main():
         st.markdown("---")
         role = st.session_state.get("user_role", "Staff")
         st.caption(f"{role} workspace · Review every flag in context.")
+        if st.button("Sign out", use_container_width=True):
+            st.session_state.authenticated = False
+            st.session_state.pop("user_email", None)
+            st.session_state.pop("user_role", None)
+            st.session_state.pop("last_activity", None)
+            st.rerun()
     df = get_students()
     if page == "Dashboard":
         show_dashboard(df)
