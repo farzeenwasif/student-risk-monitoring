@@ -670,13 +670,29 @@ def main():
     st.set_option("client.toolbarMode", "viewer")
     st.markdown("""<style>
     @import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap');
+    :root {color-scheme:light;--background-color:#f5f7f4;--secondary-background-color:#ffffff;--text-color:#26352f;--primary-color:#24624d}
     .stApp {background:radial-gradient(ellipse at 7% 4%,#e8f1e9 0,transparent 34%),#f5f7f4;color:#26352f;font-family:'DM Sans',sans-serif}
     [data-testid="stMainBlockContainer"] {max-width:1480px;padding-top:2.6rem;padding-bottom:3rem}
-    [data-testid="stSidebar"] {background:linear-gradient(165deg,#143a31 0%,#102d27 100%)}
+    section[data-testid="stSidebar"] {background:linear-gradient(165deg,#143a31 0%,#102d27 100%);width:17rem!important;min-width:17rem!important;flex-shrink:0}
+    section[data-testid="stSidebar"] [data-testid="stSidebarContent"] {padding:1.25rem .85rem}
+    section[data-testid="stSidebar"] [data-testid="stMarkdownContainer"] {overflow-wrap:anywhere}
     header[data-testid="stHeader"] {background:transparent!important}
     [data-testid="stToolbar"] {visibility:hidden!important}
     [data-testid="stSidebar"] * {color:#edf4ef}
     [data-testid="stSidebar"] [data-testid="stWidgetLabel"] p {color:#d2e2d9}
+    [data-testid="stMain"] [data-testid="stWidgetLabel"] p,[data-testid="stMain"] label {color:#34483e!important}
+    [data-testid="stTextInput"] input,[data-testid="stNumberInput"] input,[data-testid="stDateInput"] input,[data-testid="stTimeInput"] input,[data-testid="stTextArea"] textarea,
+    [data-testid="stSelectbox"] [data-baseweb="select"]>div,[data-testid="stMultiSelect"] [data-baseweb="select"]>div {background:#fff!important;color:#26372f!important;border:1px solid #d7e0d8!important;border-radius:10px!important}
+    [data-testid="stTextInput"] [data-baseweb="input"],[data-testid="stNumberInput"] [data-baseweb="base-input"],[data-testid="stDateInput"] [data-baseweb="input"],[data-testid="stTimeInput"] [data-baseweb="input"],[data-testid="stTextArea"] [data-baseweb="textarea"] {background:#fff!important;border-color:#d7e0d8!important}
+    [data-testid="stTextInput"] input::placeholder,[data-testid="stTextArea"] textarea::placeholder {color:#89978e!important;opacity:1}
+    [data-testid="stSelectbox"] [data-baseweb="select"] *,[data-testid="stMultiSelect"] [data-baseweb="select"] * {color:#26372f!important}
+    [data-baseweb="popover"] [role="listbox"],[data-baseweb="menu"] {background:#fff!important;color:#26372f!important}
+    [data-baseweb="popover"] [role="option"] {color:#26372f!important}
+    [data-testid="stExpander"] details {background:#fff;border:1px solid #dfe7e0;border-radius:14px}
+    [data-testid="stExpander"] summary,[data-testid="stExpander"] summary p {color:#26372f!important}
+    [data-testid="stExpander"] [role="region"] {background:#fff}
+    [data-testid="stFormSubmitButton"] button[kind^="primary"],[data-testid="stButton"] button[kind^="primary"] {background:#24624d!important;border:1px solid #24624d!important;color:#fff!important;box-shadow:0 5px 14px #24624d22}
+    [data-testid="stFormSubmitButton"] button[kind^="primary"]:hover,[data-testid="stButton"] button[kind^="primary"]:hover {background:#174b39!important;border-color:#174b39!important}
     h1,h2,h3 {font-family:'Manrope',sans-serif;color:#20372f}
     h1 {font-size:2.25rem!important;letter-spacing:-.045em;margin-bottom:.1rem}
     h2 {letter-spacing:-.035em}
@@ -754,7 +770,7 @@ def main():
     .policy-content h2 {font-family:'Manrope',sans-serif;color:#294237;font-size:1.05rem;letter-spacing:-.02em;margin:1.6rem 0 .5rem}
     .policy-content h2:first-child {margin-top:0}
     .policy-content p {color:#6e7c74;font-size:.88rem;line-height:1.8;margin:0}
-    @media (max-width: 760px) {.auth-brand{margin-bottom:2rem}.auth-title{font-size:2.45rem}[data-testid="stMainBlockContainer"]{padding-top:1.5rem}.public-nav{margin-bottom:3rem}.public-hero{grid-template-columns:1fr;gap:1.5rem;margin-bottom:3.5rem}.hero-copy h1{font-size:clamp(2.8rem,12vw,4rem)}.hero-card{padding:1.6rem;min-height:0}.public-data-note{grid-template-columns:1fr;gap:.8rem}.public-footer{flex-direction:column}.feature-card{min-height:0}}
+    @media (max-width: 760px) {.auth-brand{margin-bottom:2rem}.auth-title{font-size:2.45rem}[data-testid="stMainBlockContainer"]{padding-top:1.5rem}section[data-testid="stSidebar"]{width:min(17rem,84vw)!important;min-width:min(17rem,84vw)!important}.public-nav{margin-bottom:3rem}.public-hero{grid-template-columns:1fr;gap:1.5rem;margin-bottom:3.5rem}.hero-copy h1{font-size:clamp(2.8rem,12vw,4rem)}.hero-card{padding:1.6rem;min-height:0}.public-data-note{grid-template-columns:1fr;gap:.8rem}.public-footer{flex-direction:column}.feature-card{min-height:0}}
     </style>""", unsafe_allow_html=True)
     if st.session_state.get("authenticated"):
         last_activity = float(st.session_state.get("last_activity", 0))
@@ -774,13 +790,15 @@ def main():
             st.stop()
         st.error("A PostgreSQL database connection is required. Add DATABASE_URL in the host's private settings, then restart the app.")
         st.stop()
-    try:
-        init_db()
-    except Exception:
-        if not st.session_state.get("authenticated"):
-            show_public_homepage()
-        st.error("The student database is temporarily unavailable. Please try again later or contact the administrator.")
-        st.stop()
+    if not st.session_state.get("_database_initialized"):
+        try:
+            init_db()
+            st.session_state._database_initialized = True
+        except Exception:
+            if not st.session_state.get("authenticated"):
+                show_public_homepage()
+            st.error("The student database is temporarily unavailable. Please try again later or contact the administrator.")
+            st.stop()
     if not st.session_state.get("authenticated"):
         show_public_homepage()
         st.stop()
