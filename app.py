@@ -147,7 +147,7 @@ def require_access():
     except Exception:
         logged_in = False
     if not logged_in:
-        st.markdown('<div class="auth-brand"><span class="brand-mark">S</span><span>STUDENT SUPPORT <small>RISK MONITORING & INTERVENTION</small></span></div>', unsafe_allow_html=True)
+        st.markdown('<div class="auth-brand"><span class="brand-mark">S</span><span>STUDENT RISK MONITORING <small>INTERVENTION & SUPPORT</small></span></div>', unsafe_allow_html=True)
         intro, signin = st.columns([1.15, 0.85], gap="large", vertical_alignment="center")
         with intro:
             st.markdown('<div class="auth-eyebrow">A CLEARER VIEW OF STUDENT WELLBEING</div>', unsafe_allow_html=True)
@@ -551,7 +551,7 @@ def show_data(df):
 
 
 def main():
-    st.set_page_config(page_title="Student Support | Risk Monitor", page_icon="🎓", layout="wide", initial_sidebar_state="expanded")
+    st.set_page_config(page_title="Student Risk Monitoring", page_icon="🎓", layout="wide", initial_sidebar_state="expanded")
     st.set_option("client.toolbarMode", "viewer")
     st.markdown("""<style>
     @import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap');
@@ -606,7 +606,7 @@ def main():
     if not require_access():
         st.stop()
     with st.sidebar:
-        st.markdown("## 🎓 Student Support")
+        st.markdown("## 🎓 Student Risk Monitor")
         st.caption("Risk monitoring & intervention")
         st.markdown("---")
         pages = ["Dashboard", "Student directory", "Student profile", "Risk analysis", "Interventions"]

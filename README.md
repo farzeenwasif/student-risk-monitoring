@@ -1,4 +1,4 @@
-# Student Support: Risk Monitoring & Intervention
+# Student Risk Monitoring & Intervention
 
 A Streamlit app using Python, Pandas, and PostgreSQL (including Neon). The project contains no demo mode or fictional sample students. Each student has an individual profile that brings together academic history, current screening results, and intervention history.
 
