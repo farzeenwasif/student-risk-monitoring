@@ -95,7 +95,7 @@ def init_db():
             student_code TEXT NOT NULL UNIQUE,
             first_name TEXT NOT NULL,
             last_name TEXT NOT NULL,
-            grade TEXT NOT NULL,
+            grade TEXT NOT NULL DEFAULT '',
             email TEXT DEFAULT '',
             guardian_name TEXT DEFAULT '',
             guardian_contact TEXT DEFAULT '',
@@ -149,6 +149,7 @@ def init_db():
         CREATE INDEX IF NOT EXISTS idx_interventions_student ON interventions(student_id, created_on);
         CREATE INDEX IF NOT EXISTS idx_app_users_email ON app_users(email);
         """)
+        con.execute("ALTER TABLE students ALTER COLUMN grade SET DEFAULT ''")
         con.execute("ALTER TABLE app_users ADD COLUMN IF NOT EXISTS password_hash TEXT NOT NULL DEFAULT ''")
         try:
             bootstrap_admins = st.secrets.get("admin_emails", [])
@@ -258,7 +259,7 @@ def show_privacy_policy():
     st.markdown("""
     <section class="policy-content">
       <h2>What information the app handles</h2>
-      <p>When an authorized school chooses to use the app, staff may enter student names, student codes, grade levels, contact details, guardian details, academic records such as attendance and grades, missing assignments, staff notes, screening results, and intervention plans or outcomes. Staff account email addresses and roles are also stored to control access.</p>
+      <p>When an authorized school chooses to use the app, staff may enter student names, student codes, contact details, guardian details, academic records such as attendance and grades, missing assignments, staff notes, screening results, and intervention plans or outcomes. Staff account email addresses and roles are also stored to control access.</p>
       <h2>Why it is used</h2>
       <p>The app organizes information for authorized staff to review academic patterns and coordinate supportive follow-up. Its rule-based screening result is only a prompt for human review. It is not a diagnosis, a definitive prediction, or an automated decision about a student.</p>
       <h2>Sign-in and service providers</h2>
@@ -349,8 +350,10 @@ def show_dashboard(df):
     medium = int((df.risk_level == "Medium").sum()) if total else 0
     avg_att = df.attendance_pct.mean() if total else 0
     avg_grade = df.average_grade.mean() if total else 0
+    avg_att_display = f"{avg_att:.0f}%" if pd.notna(avg_att) else "—"
+    avg_grade_display = f"{avg_grade:.0f}%" if pd.notna(avg_grade) else "—"
     cols = st.columns(4)
-    for col, label, value, hint in zip(cols, ["STUDENTS", "HIGH RISK", "AVG. ATTENDANCE", "AVG. GRADE"], [total, high, f"{avg_att:.0f}%", f"{avg_grade:.0f}%"], ["In your roster", f"{medium} medium risk", "Latest recorded", "Latest recorded"]):
+    for col, label, value, hint in zip(cols, ["STUDENTS", "HIGH RISK", "AVG. ATTENDANCE", "AVG. GRADE"], [total, high, avg_att_display, avg_grade_display], ["In your roster", f"{medium} medium risk", "Latest recorded", "Latest recorded"]):
         with col:
             st.markdown(f'<div class="metric-card"><div class="metric-label">{label}</div><div class="metric-value">{value}</div><div class="metric-hint">{hint}</div></div>', unsafe_allow_html=True)
     st.markdown("<br>", unsafe_allow_html=True)
@@ -363,7 +366,8 @@ def show_dashboard(df):
         for _, row in priority.iterrows():
             with st.container(border=True):
                 a, b = st.columns([3, 1])
-                a.markdown(f"**{row.first_name} {row.last_name}** · {row.grade}\n\n{row.risk_reasons or 'Review the latest record.'}")
+                reasons = row.risk_reasons if pd.notna(row.risk_reasons) and str(row.risk_reasons).strip() else "Review the latest record."
+                a.markdown(f"**{row.first_name} {row.last_name}**\n\n{reasons}")
                 b.markdown(risk_badge(row.risk_level), unsafe_allow_html=True)
                 if st.button("Open profile", key=f"dash-{row.id}"):
                     st.session_state.selected_student = int(row.id)
@@ -376,31 +380,27 @@ def show_dashboard(df):
             st.bar_chart(counts, color="#568b78", height=230)
             st.caption("Risk is a transparent screening guide based on attendance, grades, and missing assignments.")
     st.markdown('<div class="section-heading">Roster snapshot <span>Most recent academic record</span></div>', unsafe_allow_html=True)
-    display = df[["student_code", "first_name", "last_name", "grade", "attendance_pct", "average_grade", "missing_assignments", "risk_level"]].copy()
-    display.columns = ["ID", "First name", "Last name", "Grade", "Attendance %", "Average %", "Missing", "Risk"]
+    display = df[["student_code", "first_name", "last_name", "attendance_pct", "average_grade", "missing_assignments", "risk_level"]].copy()
+    display.columns = ["ID", "First name", "Last name", "Attendance %", "Average %", "Missing", "Risk"]
     st.dataframe(display, hide_index=True, use_container_width=True)
 
 
 def show_directory(df):
     page_title("ROSTER", "Student directory", "Find a student and open their individual profile.")
-    qcol, gcol, rcol = st.columns([2, 1, 1])
+    qcol, rcol = st.columns([3, 1])
     query = qcol.text_input("Search students", placeholder="Name or student ID")
-    grades = ["All grades"] + sorted(df.grade.dropna().unique().tolist())
-    grade = gcol.selectbox("Grade", grades)
     risks = ["All risk levels", "High", "Medium", "Low", "Not assessed"]
     risk = rcol.selectbox("Risk level", risks)
     view = df.copy()
     if query:
         view = view[view.apply(lambda r: query.lower() in f"{r.first_name} {r.last_name} {r.student_code}".lower(), axis=1)]
-    if grade != "All grades":
-        view = view[view.grade == grade]
     if risk != "All risk levels":
         view = view[view.risk_level.fillna("Not assessed") == risk]
     st.caption(f"{len(view)} students")
     for _, row in view.iterrows():
         with st.container(border=True):
             a, b, c, d = st.columns([2.5, 1.2, 1, 1])
-            a.markdown(f"**{row.first_name} {row.last_name}**  \n{row.student_code} · {row.grade}")
+            a.markdown(f"**{row.first_name} {row.last_name}**  \n{row.student_code}")
             b.markdown(risk_badge(row.risk_level), unsafe_allow_html=True)
             c.markdown(f"Attendance  **{row.attendance_pct:.0f}%**" if pd.notna(row.attendance_pct) else "No records")
             if d.button("View profile →", key=f"dir-{row.id}", use_container_width=True):
@@ -414,10 +414,9 @@ def show_directory(df):
                 code = c1.text_input("Student ID *")
                 first = c2.text_input("First name *")
                 last = c3.text_input("Last name *")
-                c4, c5, c6 = st.columns(3)
-                grade_new = c4.selectbox("Grade", [f"Grade {i}" for i in range(6, 13)])
-                email = c5.text_input("Student email")
-                guardian = c6.text_input("Guardian name")
+                c4, c5 = st.columns(2)
+                email = c4.text_input("Student email")
+                guardian = c5.text_input("Guardian name")
                 contact = st.text_input("Guardian contact")
                 if st.form_submit_button("Add student", type="primary"):
                     if not all([code.strip(), first.strip(), last.strip()]):
@@ -425,7 +424,7 @@ def show_directory(df):
                     else:
                         try:
                             with connect() as con:
-                                con.execute("INSERT INTO students(student_code,first_name,last_name,grade,email,guardian_name,guardian_contact) VALUES(?,?,?,?,?,?,?)", (code.strip(), first.strip(), last.strip(), grade_new, email.strip(), guardian.strip(), contact.strip()))
+                                con.execute("INSERT INTO students(student_code,first_name,last_name,email,guardian_name,guardian_contact) VALUES(?,?,?,?,?,?)", (code.strip(), first.strip(), last.strip(), email.strip(), guardian.strip(), contact.strip()))
                             st.success("Student profile created.")
                             st.rerun()
                         except psycopg.IntegrityError:
@@ -450,7 +449,7 @@ def show_profile(df):
     interventions = read_df("SELECT * FROM interventions WHERE student_id=? ORDER BY created_on DESC,id DESC", (sid,))
     top, action = st.columns([3, 1])
     top.markdown(f"## {row.first_name} {row.last_name}  {risk_badge(row.risk_level)}", unsafe_allow_html=True)
-    top.caption(f"{row.student_code} · {row.grade} · Profile created {str(row.created_at)[:10]}")
+    top.caption(f"{row.student_code} · Profile created {str(row.created_at)[:10]}")
     with action:
         if st.button("＋ Add academic record", type="primary", use_container_width=True):
             st.session_state.add_record = True
@@ -510,7 +509,7 @@ def show_risk(df):
     for _, row in view.iterrows():
         with st.container(border=True):
             c1, c2, c3, c4 = st.columns([2.2, 1, 1, 2.6])
-            c1.markdown(f"**{row.first_name} {row.last_name}**  \n{row.student_code} · {row.grade}")
+            c1.markdown(f"**{row.first_name} {row.last_name}**  \n{row.student_code}")
             c2.markdown(risk_badge(row.risk_level), unsafe_allow_html=True)
             c3.metric("Score", f"{int(row.risk_score)} / 100" if pd.notna(row.risk_score) else "—")
             c4.write(row.risk_reasons or "No current risk indicators")
@@ -519,7 +518,7 @@ def show_risk(df):
 
 def show_interventions(df):
     page_title("FOLLOW-UP", "Interventions", "Plan, track, and review supportive next steps for students.")
-    rows = read_df("SELECT i.*,s.first_name,s.last_name,s.student_code,s.grade FROM interventions i JOIN students s ON s.id=i.student_id ORDER BY CASE i.status WHEN 'Planned' THEN 0 WHEN 'In progress' THEN 1 ELSE 2 END, i.follow_up_date")
+    rows = read_df("SELECT i.*,s.first_name,s.last_name,s.student_code FROM interventions i JOIN students s ON s.id=i.student_id ORDER BY CASE i.status WHEN 'Planned' THEN 0 WHEN 'In progress' THEN 1 ELSE 2 END, i.follow_up_date")
     if rows.empty:
         st.info("No interventions yet. Add one below or open a student profile to review their support history.")
     else:
@@ -528,7 +527,7 @@ def show_interventions(df):
         for _, r in rows.iterrows():
             with st.container(border=True):
                 c1, c2 = st.columns([3, 1])
-                c1.markdown(f"**{r.first_name} {r.last_name}** · {r.grade}  \n{r.action}  \n*Owner: {r.owner or 'Unassigned'} · Follow-up: {r.follow_up_date or 'Not set'}*")
+                c1.markdown(f"**{r.first_name} {r.last_name}** · {r.student_code}  \n{r.action}  \n*Owner: {r.owner or 'Unassigned'} · Follow-up: {r.follow_up_date or 'Not set'}*")
                 status = c2.selectbox("Status", ["Planned", "In progress", "Completed"], index=["Planned", "In progress", "Completed"].index(r.status), key=f"status-{r.id}", label_visibility="collapsed")
                 if status != r.status:
                     with connect() as con:
@@ -659,7 +658,7 @@ def show_data(df):
         except Exception as exc:
             st.error(f"Could not read that CSV: {exc}")
     st.markdown("### Export current roster")
-    export = df[["student_code", "first_name", "last_name", "grade", "attendance_pct", "average_grade", "missing_assignments", "risk_level", "risk_reasons"]].copy()
+    export = df[["student_code", "first_name", "last_name", "attendance_pct", "average_grade", "missing_assignments", "risk_level", "risk_reasons"]].copy()
     csv_bytes = export.to_csv(index=False).encode("utf-8")
     st.download_button("Download roster snapshot (CSV)", csv_bytes, "student_risk_roster.csv", "text/csv", type="primary")
     st.caption("Student information is sensitive. Share access only with authorized staff.")
@@ -681,6 +680,8 @@ def main():
     [data-testid="stSidebarCollapsedControl"] {display:flex!important;visibility:visible!important;opacity:1!important;z-index:1000001!important}
     [data-testid="stSidebarCollapsedControl"] button {display:grid!important;visibility:visible!important;opacity:1!important;background:#fff!important;color:#1e5745!important;border:1px solid #d9e2dc!important;border-radius:10px!important;box-shadow:0 3px 12px #193b2d18!important}
     [data-testid="stSidebar"] * {color:#edf4ef}
+    section[data-testid="stSidebar"] [data-testid="stButton"] button {background:#24483c!important;color:#fff!important;border:1px solid #719080!important}
+    section[data-testid="stSidebar"] [data-testid="stButton"] button:hover {background:#315c4d!important;border-color:#9cb9a8!important}
     [data-testid="stSidebar"] [data-testid="stWidgetLabel"] p {color:#d2e2d9}
     [data-testid="stMain"] [data-testid="stWidgetLabel"] p,[data-testid="stMain"] label {color:#34483e!important}
     [data-testid="stTextInput"] input,[data-testid="stNumberInput"] input,[data-testid="stDateInput"] input,[data-testid="stTimeInput"] input,[data-testid="stTextArea"] textarea,
