@@ -51,7 +51,6 @@ Have the school’s IT team review and approve the custom password sign-in, app 
 - **Student directory:** search/filter students, create profiles, and open individual records.
 - **Student profile:** student details, academic trends, risk history, interventions, notes, and record entry.
 - **Risk analysis:** latest score and its visible indicators.
-- **Interventions:** plan supportive next steps and track their status.
 - **Import & export:** import academic records from CSV and export a roster snapshot.
 
 ## Academic CSV format

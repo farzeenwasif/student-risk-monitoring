@@ -813,7 +813,7 @@ def main():
         st.markdown("## 🎓 Student Risk Monitor")
         st.caption("Risk monitoring & intervention")
         st.markdown("---")
-        pages = ["Dashboard", "Student directory", "Student profile", "Risk analysis", "Interventions"]
+        pages = ["Dashboard", "Student directory", "Student profile", "Risk analysis"]
         if st.session_state.get("user_role") == "Admin":
             pages.extend(["User management", "Import & export"])
         current = st.session_state.get("page", "Dashboard")
@@ -839,8 +839,6 @@ def main():
         show_profile(df)
     elif page == "Risk analysis":
         show_risk(df)
-    elif page == "Interventions":
-        show_interventions(df)
     elif page == "User management" and st.session_state.get("user_role") == "Admin":
         show_user_management()
     elif page == "Import & export" and st.session_state.get("user_role") == "Admin":
