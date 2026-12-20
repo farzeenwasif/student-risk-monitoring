@@ -678,6 +678,8 @@ def main():
     section[data-testid="stSidebar"] [data-testid="stMarkdownContainer"] {overflow-wrap:anywhere}
     header[data-testid="stHeader"] {background:transparent!important}
     [data-testid="stToolbar"] {visibility:hidden!important}
+    [data-testid="stSidebarCollapsedControl"] {display:flex!important;visibility:visible!important;opacity:1!important;z-index:1000001!important}
+    [data-testid="stSidebarCollapsedControl"] button {display:grid!important;visibility:visible!important;opacity:1!important;background:#fff!important;color:#1e5745!important;border:1px solid #d9e2dc!important;border-radius:10px!important;box-shadow:0 3px 12px #193b2d18!important}
     [data-testid="stSidebar"] * {color:#edf4ef}
     [data-testid="stSidebar"] [data-testid="stWidgetLabel"] p {color:#d2e2d9}
     [data-testid="stMain"] [data-testid="stWidgetLabel"] p,[data-testid="stMain"] label {color:#34483e!important}
