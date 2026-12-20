@@ -676,9 +676,11 @@ def main():
     section[data-testid="stSidebar"] [data-testid="stSidebarContent"] {padding:1.25rem .85rem}
     section[data-testid="stSidebar"] [data-testid="stMarkdownContainer"] {overflow-wrap:anywhere}
     header[data-testid="stHeader"] {background:transparent!important}
-    [data-testid="stToolbar"] {visibility:hidden!important}
-    [data-testid="stSidebarCollapsedControl"] {display:flex!important;visibility:visible!important;opacity:1!important;z-index:1000001!important}
-    [data-testid="stSidebarCollapsedControl"] button {display:grid!important;visibility:visible!important;opacity:1!important;background:#fff!important;color:#1e5745!important;border:1px solid #d9e2dc!important;border-radius:10px!important;box-shadow:0 3px 12px #193b2d18!important}
+    /* Keep Streamlit's sidebar toggle visible when the sidebar is collapsed. */
+    [data-testid="stToolbar"] {visibility:visible!important;background:transparent!important}
+    [data-testid="stAppDeployButton"],[data-testid="stToolbar"] button[aria-label="Main menu"] {display:none!important}
+    [data-testid="stSidebarCollapsedControl"] {display:flex!important;visibility:visible!important;opacity:1!important;z-index:1000001!important;position:fixed!important;top:.55rem!important;left:.65rem!important}
+    [data-testid="stSidebarCollapsedControl"] button {display:grid!important;visibility:visible!important;opacity:1!important;background:#fff!important;color:#1e5745!important;border:1px solid #d9e2dc!important;border-radius:10px!important;box-shadow:0 3px 12px #193b2d18!important;min-width:2.5rem!important;min-height:2.5rem!important}
     [data-testid="stSidebar"] * {color:#edf4ef}
     section[data-testid="stSidebar"] [data-testid="stButton"] button {background:#24483c!important;color:#fff!important;border:1px solid #719080!important}
     section[data-testid="stSidebar"] [data-testid="stButton"] button:hover {background:#315c4d!important;border-color:#9cb9a8!important}
